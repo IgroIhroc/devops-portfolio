@@ -1,0 +1,28 @@
+{
+  "targets": [
+    {
+      "url": "http://api-lab-demo.invalid/",
+      "expected_status": 200,
+      "timeout_seconds": 3,
+      "threshold_seconds": 1
+    },
+    {
+      "url": "http://127.0.0.1:65432/",
+      "expected_status": 200,
+      "timeout_seconds": 3,
+      "threshold_seconds": 1
+    },
+    {
+      "url": "https://expired.badssl.com/",
+      "expected_status": 200,
+      "timeout_seconds": 5,
+      "threshold_seconds": 2
+    },
+    {
+      "url": "http://127.0.0.1:8765/",
+      "expected_status": 418,
+      "timeout_seconds": 5,
+      "threshold_seconds": 2
+    }
+  ]
+}

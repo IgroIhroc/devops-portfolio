@@ -1,0 +1,10 @@
+{
+  "targets": [
+    {
+      "url": "http://127.0.0.1:8765/",
+      "expected_status": 200,
+      "timeout_seconds": 5,
+      "threshold_seconds": 2
+    }
+  ]
+}

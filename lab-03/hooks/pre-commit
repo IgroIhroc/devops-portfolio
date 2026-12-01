@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+result='unexpected error'
+staged=''
+blob=''
+
+journal() {
+    printf '%s action=pre-commit %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2
+}
+
+finish() {
+    local code=$?
+    if [[ -n $staged ]]; then rm -f -- "$staged" || true; fi
+    if [[ -n $blob ]]; then rm -f -- "$blob" || true; fi
+    journal "exit=$code result=$result"
+}
+trap finish EXIT
+
+if [[ ${1:-} == --help && $# == 1 ]]; then
+    cat <<'EOF'
+Usage: pre-commit [--help]
+Lint staged Bash and Python files with ShellCheck and Ruff.
+
+  --help  Show this help
+
+Example: git add lab-03/api_monitor.py && git hook run pre-commit
+EOF
+    result='help shown'
+    exit 0
+fi
+if (($#)); then result='unexpected arguments (see --help)'; exit 2; fi
+
+staged=$(mktemp) || { result='cannot create temporary file'; exit 3; }
+blob=$(mktemp) || { result='cannot create temporary file'; exit 3; }
+git diff --cached --raw --no-abbrev --no-renames --diff-filter=AMT -z > "$staged" ||
+    { result='cannot read staged changes'; exit 3; }
+
+checked=0
+failed=0
+while IFS= read -r -d '' metadata && IFS= read -r -d '' path; do
+    read -r _ new_mode _ _ _ <<< "$metadata"
+    [[ $new_mode == 100644 || $new_mode == 100755 ]] || continue
+    case $path in
+        *.sh|*.bash|*/hooks/pre-commit|*/hooks/pre-push) linter=shellcheck ;;
+        *.py) linter=ruff ;;
+        *) continue ;;
+    esac
+
+    if ! command -v "$linter" >/dev/null; then
+        result="$(printf 'missing %s for %q (see lab-03/README.md)' "$linter" "$path")"
+        exit 3
+    fi
+    if ! git cat-file blob ":0:$path" > "$blob"; then
+        result="$(printf 'cannot read staged content of %q' "$path")"
+        exit 3
+    fi
+
+    journal "$(printf 'lint=%s path=%q' "$linter" "$path")"
+    checked=$((checked + 1))
+    if [[ $linter == shellcheck ]]; then
+        shellcheck --shell=bash --format=gcc - < "$blob" || failed=$((failed + 1))
+    else
+        ruff check --stdin-filename "$path" - < "$blob" || failed=$((failed + 1))
+    fi
+done < "$staged"
+
+result="checked=$checked failed=$failed"
+if ((failed)); then exit 1; fi
