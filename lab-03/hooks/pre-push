@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+result='unexpected error'
+workspace=''
+temp_root=''
+
+journal() {
+    printf '%s action=pre-push %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2
+}
+
+finish() {
+    local code=$?
+    if [[ -n $workspace && $workspace == "$temp_root"/lab03-pre-push.* && -d $workspace ]]; then
+        rm -rf -- "$workspace" || true
+    fi
+    journal "exit=$code result=$result"
+}
+trap finish EXIT
+
+if [[ ${1:-} == --help && $# == 1 ]]; then
+    cat <<'EOF'
+Usage: pre-push [REMOTE URL]
+Run the lab test suite on every commit snapshot being pushed.
+With no arguments, test the current working tree from the repository root.
+
+  REMOTE URL  Git-supplied remote name and location. Ref updates arrive on stdin.
+  --help      Show this help
+
+Example: bash lab-03/hooks/pre-push
+EOF
+    result='help shown'
+    exit 0
+fi
+if (($# != 0 && $# != 2)); then result='expected zero or two arguments (see --help)'; exit 2; fi
+for tool in python bash tar; do
+    command -v "$tool" >/dev/null || { result="missing $tool in PATH (see lab-03/README.md)"; exit 3; }
+done
+
+run_tests() {
+    local tree=$1
+    if [[ ! -f $tree/lab-03/tests/test_toolkit.py ]]; then
+        result='cannot find the lab test suite in the snapshot'
+        exit 3
+    fi
+    if ! (cd -- "$tree" && python -m unittest discover -s lab-03/tests -v); then
+        result='test suite failed'
+        exit 1
+    fi
+}
+
+if (($# == 0)); then
+    run_tests .
+    result='working-tree tests passed'
+    exit 0
+fi
+
+temp_root=$(cd -- "${TMPDIR:-/tmp}" && pwd -P) || { result='cannot resolve temporary directory'; exit 3; }
+workspace=$(mktemp -d -- "${temp_root%/}/lab03-pre-push.XXXXXXXX") ||
+    { result='cannot create temporary directory'; exit 3; }
+
+checked=0
+while read -r local_ref local_oid _remote_ref _remote_oid; do
+    [[ $local_ref != '(delete)' && ! $local_oid =~ ^0+$ ]] || continue
+    if ! commit=$(git rev-parse --verify "$local_oid^{commit}" 2>/dev/null); then
+        journal "ref=$local_ref status=skipped reason=not-a-commit"
+        continue
+    fi
+    snapshot="$workspace/$commit"
+    [[ ! -d $snapshot ]] || continue
+
+    journal "ref=$local_ref commit=$commit status=testing"
+    if ! mkdir -- "$snapshot" || ! git archive "$commit" | tar -xf - -C "$snapshot"; then
+        result="cannot extract commit $commit for testing"
+        exit 3
+    fi
+    run_tests "$snapshot"
+    checked=$((checked + 1))
+done
+result="passed snapshots=$checked"
